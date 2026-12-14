@@ -11,7 +11,7 @@ runner = CliRunner()
 
 def test_example_loads():
     workflow = load_workflow(Path(__file__).resolve().parents[1] / "examples" / "workflow.yaml")
-    assert [stage.id for stage in workflow.stages] == ["draft", "review"]
+    assert [stage.id for stage in workflow.stages] == ["aggregate", "publish"]
 
 
 def test_rejects_unknown_dependency():
@@ -111,8 +111,8 @@ def test_cli_inspect_example():
     example = Path(__file__).resolve().parents[1] / "examples" / "workflow.yaml"
     result = runner.invoke(app, ["inspect", str(example)])
     assert result.exit_code == 0
-    assert "content-review" in result.output
-    assert "depends on: draft" in result.output
+    assert "sales-report" in result.output
+    assert "depends on: aggregate" in result.output
     assert "approval: yes" in result.output
 
 

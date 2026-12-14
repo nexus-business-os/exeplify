@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "expelify"
 version = "0.1.0"
-description = "Local-first workflow specification, compiler and execution engine"
+description = "Local-first workflow engine with crash-exact resume and enforced stage contracts"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
