@@ -1,18 +1,23 @@
 # Expelify
 
-**Turn complex workflows into structured, executable intelligence.**
+**Turn complex processes into structured, verifiable, executable workflows.**
 
-Expelify is an independently owned, local-first workflow transformation and execution platform in early development. It is designed to convert complex, unstructured, or existing workflows into portable, human-readable specifications that compatible LLMs can execute through existing harnesses.
+Expelify is a local-first workflow specification, compiler and execution engine. It turns multi-stage processes into portable, human-readable workflow files with explicit stage contracts, then validates, schedules and executes them with resumable state, enforced approval gates and a full provenance record.
 
-The core idea is to separate workflow definition and control from the intelligence used to perform individual tasks. Expelify defines the structure, contracts, context boundaries, dependencies, handoffs, validation, and approval process. An external harness supplies model invocation, tools, and execution permissions.
-
-The long-term goal is to let organizations define a process once, inspect and version its specification, and execute it through compatible systems without coupling the process to one model provider or agent framework.
+Expelify separates the definition of a process from the tools that perform its steps. A workflow declares its stages, artifact contracts, dependencies and approval points. Pluggable local executors (shell commands, Python callables, scripted human-review steps) do the work, and Expelify guarantees ordering, isolation, recovery and traceability.
 
 ## The problem
 
-Business logic, context, prompts, integrations, and execution rules are often tightly coupled inside automation systems. This makes processes difficult to inspect, change, and move between tools. Context can be scattered, dependencies implicit, and intermediate results difficult to review or correct.
+Business and engineering processes are usually encoded implicitly inside CI files, Makefiles, scripts and ad hoc tooling. Dependencies are implicit, intermediate results are hard to inspect, a crash halfway through means starting over, and nobody can say exactly which inputs produced which outputs.
 
-Expelify aims to make those boundaries explicit through readable files, scoped context, declared inputs and outputs, and human review at important stages. Initial work prioritizes sequential, reviewable business processes.
+Expelify makes those boundaries explicit: readable files, declared inputs and outputs per stage, a validated dependency graph, crash-safe execution, approval gates that actually block, and an append-only record linking every artifact to the exact inputs and configuration that produced it.
+
+## What makes it hard
+
+- **Crash-safe execution:** a run killed at any point (including `kill -9` mid-write) must resume and produce byte-identical artifacts, without rerunning completed stages or accepting partial output.
+- **Correct scheduling:** independent stages run in parallel on a DAG with conditional branches, while honoring dependencies, approval gates and resource limits.
+- **Deterministic provenance:** content-addressed artifacts and an append-only log must let any run be replayed and diffed, and every artifact traced back to its inputs.
+- **Faithful conversion:** importing existing workflow formats (GitHub Actions, Makefiles, DAG-style pipelines) must preserve semantics or explicitly flag what cannot be converted. Nothing may be silently dropped.
 
 ## Current status
 
@@ -23,44 +28,23 @@ Expelify aims to make those boundaries explicit through readable files, scoped c
 - Validation of required fields, nonblank contracts, unique stage identifiers, dependency references, and dependency cycles.
 - Safe initialization, a document review example, regression tests, and GitHub Actions CI.
 
-Workflow transformation, compilation, OKF integration, harness execution, enforced approval gates, and execution records are **planned, not implemented**. The current schema is an initial foundation for the fuller workflow specification.
+Execution, approval gate enforcement, execution records, converters and the web UI are **planned, not implemented**. See the roadmap below.
 
-## Intended workflow lifecycle
+## Architecture
 
-The planned product supports both **workflow creation** from natural-language descriptions and documents, and **workflow conversion** from supported automation or agent configurations.
-
-1. **Ingest:** accept a process description, documented procedure, or supported workflow configuration.
-2. **Transform:** identify objectives, stages, inputs, outputs, dependencies, decision points, and human intervention requirements.
-3. **Compile:** produce readable workflow files, explicit stage contracts, knowledge references, and OKF-compatible knowledge bundles.
-4. **Validate:** check completeness, contracts, dependencies, declared execution requirements, and expected outputs before execution.
-5. **Execute through a harness:** provide each stage with scoped context and coordinate execution through a compatible external LLM harness.
-6. **Review and record:** validate outputs, pause for approvals, and preserve artifacts, provenance, decisions, and execution history.
-
-Transformation must flag ambiguous, unsupported, or underspecified steps for human clarification. It must not invent missing requirements or assume every arbitrary workflow can be converted automatically.
-
-## Architectural direction
-
-Transformation and execution are separate concerns. A generated workflow should be inspectable, editable, versionable, exportable, and validatable before it is executed. The architecture is intended to remain local-first, filesystem-based, modular, and provider-independent.
-
-The planned architecture has seven subsystems; these are responsibilities to develop rather than a list of existing packages.
+Definition, validation and execution are separate layers. A workflow is inspectable, editable, versionable and validatable before it runs. Everything is local-first and filesystem-based.
 
 | Subsystem | Responsibility |
 | --- | --- |
-| Workflow ingestion | Accept and normalize supported workflow sources. |
-| Transformation engine | Decompose processes and compile explicit workflow definitions. |
-| Workflow specification | Define portable stage contracts, metadata, references, dependencies, and output conventions. |
-| Knowledge layer | Organize and reference reusable OKF-compatible knowledge separately from working artifacts. |
-| Validation engine | Check workflow structure, contracts, dependencies, and execution constraints. |
-| Execution control | Coordinate external harnesses, scoped context, stage state, output checks, and approval checkpoints. |
-| Traceability engine | Record decisions, provenance, configuration, artifact hashes, and execution history. |
+| Workflow specification | Portable stage contracts, metadata, dependencies, conditions and output conventions. |
+| Parser and validator | Safe parsing, schema and contract checks, dependency graph validation. |
+| Converters | Import supported workflow formats into the specification and flag unsupported constructs. |
+| Execution engine | DAG scheduling, parallel stages, file-based handoffs, resumable state, enforced approval gates. |
+| Executors | Pluggable stage runners: shell commands, Python callables, scripted review steps. |
+| Traceability | Content-addressed artifacts, append-only run log, provenance graph, replay and diff. |
+| Web UI | Local dashboard for DAGs, run timelines, approval queue and artifact diffs. |
 
-### Methodological inspiration and knowledge compatibility
-
-Interpretable Context Methodology (ICM) and Model Workspace Protocol (MWP) inform the filesystem-based direction: explicit stage contracts, scoped context, file-based handoffs, inspectable intermediate results, and separation of stable reference material from changing working artifacts. These principles do not require a separate agent for every stage.
-
-Google's Open Knowledge Format (OKF) is the intended compatibility target for reusable knowledge documents, metadata, relationships, and provenance. Expelify's workflow specification will remain separate and reference knowledge bundles rather than redefine their format. Compatibility will follow the published OKF specification, with Expelify-specific extensions versioned separately. No OKF compatibility is claimed for the current implementation.
-
-Expelify is an independent implementation. Its initial execution direction uses external harnesses; a native execution runtime is outside the current foundation.
+The design borrows from filesystem-based methodologies such as Interpretable Context Methodology (ICM) and Model Workspace Protocol (MWP): explicit stage contracts, scoped inputs, file-based handoffs, inspectable intermediate results, and separation of stable reference material from working artifacts.
 
 ## Requirements
 
@@ -124,36 +108,20 @@ Run `python -m pytest -q` after installing the development dependencies. CI runs
 - `tests/`: model, parsing, and CLI regression coverage.
 - `examples/`: a portable document review workflow.
 
-Future transformation and harness adapters should consume the canonical workflow models, keeping parsing and validation independent of model invocation. Knowledge references and execution records will be designed in later milestones.
+Converters, executors and the execution engine consume the canonical workflow models, keeping parsing and validation independent of how stages are executed.
 
 ## Implementation roadmap
 
-The existing v0.1 foundation establishes packaging, a basic schema, parsing, validation, and CLI commands. The next milestones develop that foundation toward a complete workflow lifecycle:
+Each milestone ends with a bar that can be checked by tests on a single offline machine.
 
-1. **Workflow specification:** document workflow structure, stage contracts, metadata, knowledge references, dependencies, and output conventions. Deliver a written specification and example bundles.
-2. **Filesystem parser and validator:** evolve the current parser and validator against the documented specification, including contract checks and dependency resolution.
-3. **Workflow transformation:** convert documented processes into structured workflow files through an initial compiler with human review.
-4. **Harness integration:** define a generic execution interface and execute a validated workflow through the first compatible external harness.
-5. **Traceability and reliability:** add enforced approval gates, execution records, provenance, artifact hashing, recovery, and end-to-end verification.
+| # | Milestone | Scope | Done when |
+| --- | --- | --- | --- |
+| 1 | Specification and validator v1 | Written spec, JSON Schema export, typed artifact contracts, conditional stages, richer error reporting. | 500 generated valid and invalid workflows are classified correctly with precise error locations, and parse/serialize round-trips are byte-stable. |
+| 2 | Execution engine | Parallel DAG scheduler, file-based handoffs, content-addressed artifacts, resumable run state, enforced approval gates, shell and Python executors. | Across 1,000 generated workflows, runs match a reference sequential executor, and `kill -9` at random points always resumes to byte-identical artifacts without rerunning completed stages. |
+| 3 | Traceability and replay | Append-only run log, provenance graph, run replay and run diff. | Every artifact traces to its exact inputs and configuration, and replaying 200 recorded runs reproduces identical artifact hashes. |
+| 4 | Converters | Import GitHub Actions workflows, Makefiles and DAG-style pipeline definitions; report unsupported constructs. | A corpus of openly licensed workflow files converts, validates and executes with zero silently dropped steps, and every unsupported construct is reported. |
+| 5 | Local web UI | DAG view, live run timeline, approval queue, artifact and run diffs. | A Playwright suite drives scripted runs end to end, including approving and rejecting gated stages. |
 
-### Target MVP
+## License
 
-The intended MVP demonstrates one carefully selected business process from documentation to reviewed results: transform it into structured files, reference reusable OKF-compatible knowledge, validate its contracts and execution order, execute through a compatible harness, validate outputs, pause for human approval, and record the resulting artifacts.
-
-This end-to-end lifecycle is a development target, not a capability of the current release. Broad source connectors and highly concurrent autonomous orchestration are outside the initial MVP.
-
-## Commercial direction
-
-Expelify targets enterprise organizations, beginning with a local-first Python CLI and a longer-term hybrid product direction. The following are planned capabilities, not available editions or committed offerings:
-
-| Direction | Intended capabilities |
-| --- | --- |
-| Local | Workflow transformation, validation, filesystem-based execution, knowledge bundles, harness integrations, and local history. |
-| Hosted / Professional | Visual workflow management, centralized storage, hosted execution, sharing, and team collaboration. |
-| Enterprise | Organizational governance, role-based permissions, auditability, managed deployment, private infrastructure, and enterprise integrations. |
-
-## Copyright and licensing
-
-Copyright © 2026. All rights reserved.
-
-Expelify is an independently owned, proprietary software project and is not open-source. The source code is publicly viewable, but no license to copy, modify, redistribute, or commercially use it is granted. Future commercial offerings may be made available under separate terms.
+Expelify is released under the [MIT License](LICENSE).

@@ -1,14 +1,15 @@
 [build-system]
-requires = ["hatchling>=1.25"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
 name = "expelify"
 version = "0.1.0"
-description = "Local-first, portable workflow specifications for LLM harnesses"
+description = "Local-first workflow specification, compiler and execution engine"
 readme = "README.md"
 requires-python = ">=3.12"
-license = "LicenseRef-Proprietary"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = ["typer>=0.12,<1", "pydantic>=2.8,<3", "PyYAML>=6,<7"]
 
 [project.optional-dependencies]
