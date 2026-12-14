@@ -111,17 +111,42 @@ The execution engine, executors and contract checker consume the canonical workf
 
 ## Implementation roadmap
 
-Every milestone ends with a bar that is checked by automated tests on a single offline machine.
+Each milestone builds on the previous ones and ends with a bar that automated tests check on a single offline machine. All test data is generated or made up.
+
+### Core engine
 
 | # | Milestone | Scope | Done when |
 | --- | --- | --- | --- |
-| 1 | Spec v1 and storage layer | Written spec with explicit read/write contracts, executable stage definitions (shell, Python), filesystem interface, content-addressed artifact store, staging and atomic commit. | 500 generated valid and invalid workflows are classified correctly with precise error locations, and the artifact store round-trips byte-identically. |
-| 2 | Execution engine | Parallel DAG scheduler, scoped stage workspaces, fsynced run journal, resumable run state, enforced approval gates. | Runs of 1,000 generated workflows produce the same artifact hashes as a reference sequential executor, at every parallelism level. |
-| 3 | Crash-exact resume | Simulated filesystem that crashes after any chosen write, rename or fsync, plus a crash-point enumerator. | For a corpus of generated workflows, a crash at **every** write, rename and fsync point followed by resume yields a byte-identical artifact tree, no partial output is ever committed, and no completed stage reruns. |
-| 4 | Contract checker | Per-stage I/O recording, diff against declared contracts, race detection between concurrent stages. | On a generated corpus of workflows with seeded bugs (undeclared reads, undeclared writes, write-write and read-write races), every seeded bug is reported and correct workflows produce zero false alarms. |
-| 5 | Run records and replay | Append-only provenance log, replay and diff of runs. | Every committed artifact traces to the stage and input hashes that produced it, and replaying 200 recorded runs reproduces identical hashes. |
+| 1 | Spec v1 | Executable stages (`run:` shell or Python), read/write contracts with globs, parameters, JSON Schema export, located error messages, written spec. | 500 generated valid and invalid workflows are classified correctly with exact error locations, and parse/serialize round-trips are byte-stable. |
+| 2 | Filesystem layer and artifact store | Filesystem interface with real and in-memory backends, content-addressed store, staging directories, atomic commit, garbage collection. | 10,000-operation property tests give identical results on both backends, and GC never removes a referenced object. |
+| 3 | Sequential executor and run journal | Shell and Python executors in scoped workspaces, timeouts, exit-code handling, fsynced append-only journal, run state machine, resume after clean stop. | 300 generated workflows produce their expected outputs, replaying the journal rebuilds identical state, and resume never reruns a committed stage. |
+| 4 | Parallel DAG scheduler | Worker pool, resource limits, priorities, failure and cancellation policies. | 1,000 generated workflows give hash-identical artifacts to the sequential executor at parallelism 1 to 8, recorded traces never violate a dependency, and CPU-bound synthetic workflows reach at least 3x speedup on 4 cores. |
 
-Secondary, after the core: converters from Makefiles and GitHub Actions workflows, and a local web page showing the DAG, run timeline and contract violations.
+### Crash-exact resume
+
+| # | Milestone | Scope | Done when |
+| --- | --- | --- | --- |
+| 5 | Crash-injecting filesystem | Simulated filesystem modeling unsynced data loss, rename atomicity and directory fsync; enumerator of every write, rename and fsync point. | 50 known-unsafe write patterns (missing fsync, missing directory fsync, rename before fsync) are each shown to lose or corrupt data, and 20 safe patterns survive every crash point. |
+| 6 | Exhaustive crash-exact resume | Run the engine on the simulated filesystem, crash at every point, resume, compare. | For 200 generated workflows, every crash point resumes to a byte-identical artifact tree with no partial output committed and no committed stage rerun, and 5 deliberately broken commit protocols are all caught. |
+| 7 | Approval gates and incremental reruns | Journaled approve/reject gates, cache keys from input hashes and stage definitions, rerun only what changed. | In 500 change scenarios exactly the affected downstream stages rerun, and gate decisions survive a crash at every point. |
+
+### Contract checker
+
+| # | Milestone | Scope | Done when |
+| --- | --- | --- | --- |
+| 8 | I/O tracing | Record every file a stage opens, creates, renames or deletes: Python audit hooks plus an `LD_PRELOAD` shim (C, gcc) for shell stages and subprocesses. | Traces of 100 scripted stages, including subprocesses, renames and symlinks, match their ground truth exactly. |
+| 9 | Contract diffing | Compare traces to declared contracts; report undeclared reads and writes and unused declarations; allowlist scratch space. | On 1,000 generated workflows with seeded contract bugs every bug is reported, and 1,000 correct workflows produce zero alarms. |
+| 10 | Race detection | Happens-before relation from the DAG, write-write and read-write overlap detection, schedule fuzzing to reproduce races. | Every seeded race in a generated corpus is detected and reproduced by the fuzzer, with zero false alarms on race-free workflows. |
+| 11 | Provenance and replay | Provenance graph, `expelify why <artifact>`, run replay and run diff. | Every committed artifact traces to its stage and input hashes, and 200 recorded runs replay to identical hashes. |
+
+### Secondary
+
+| # | Milestone | Scope | Done when |
+| --- | --- | --- | --- |
+| 12 | Makefile converter | GNU make subset (explicit and pattern rules, variables, phony targets) compiled into Expelify workflows with contracts from prerequisites; unsupported constructs reported. | 30 made-up Makefile projects build identical outputs under make and Expelify, and the contract checker flags every seeded missing prerequisite. |
+| 13 | GitHub Actions converter | `needs`, `if`, matrix expansion and `run` steps compiled to workflows; `uses:` actions and other unsupported features reported. | 100 generated workflow files expand to the reference job count, run locally with outputs identical to a reference runner, and report every unsupported feature. |
+| 14 | Local web UI | DAG view, live run timeline, approval queue, contract and race violations, provenance browser. | A 50-scenario Playwright suite passes, including approve, reject, crash and resume flows. |
+| 15 | Scale and performance | 10,000-stage workflows, million-object artifact store, scheduler and validator profiling. | A 10,000-stage workflow validates in under 2 seconds, scheduling overhead stays under 5 ms per stage, and peak memory stays under 1 GB. |
 
 ## License
 
