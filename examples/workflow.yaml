@@ -1,14 +1,14 @@
 schema_version: '0.1'
-name: content-review
-description: Draft and review a short document.
+name: sales-report
+description: Aggregate made-up sales data and publish a reviewed report.
 stages:
-  - id: draft
-    instruction: Write a first draft based on the supplied brief.
-    inputs: [brief.md]
-    outputs: [draft.md]
-  - id: review
-    instruction: Review the draft for clarity and completeness.
-    inputs: [draft.md]
-    outputs: [review.md]
-    depends_on: [draft]
+  - id: aggregate
+    instruction: Aggregate daily sales rows into monthly totals per region.
+    inputs: [sales.csv]
+    outputs: [monthly_totals.csv]
+  - id: publish
+    instruction: Render the monthly totals into a report for sign-off.
+    inputs: [monthly_totals.csv]
+    outputs: [report.md]
+    depends_on: [aggregate]
     approval_required: true

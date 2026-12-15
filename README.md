@@ -1,50 +1,49 @@
 # Expelify
 
-**Turn complex processes into structured, verifiable, executable workflows.**
+**A crash-exact, contract-checked workflow engine.**
 
-Expelify is a local-first workflow specification, compiler and execution engine. It turns multi-stage processes into portable, human-readable workflow files with explicit stage contracts, then validates, schedules and executes them with resumable state, enforced approval gates and a full provenance record.
+Expelify is a local-first workflow specification and execution engine. A workflow is a readable YAML file of stages, each with an explicit contract: the artifacts it reads, the artifacts it writes and the stages it depends on. Expelify validates the workflow, schedules the stages as a DAG and runs them through local executors (shell commands and Python callables).
 
-Expelify separates the definition of a process from the tools that perform its steps. A workflow declares its stages, artifact contracts, dependencies and approval points. Pluggable local executors (shell commands, Python callables, scripted human-review steps) do the work, and Expelify guarantees ordering, isolation, recovery and traceability.
+Two guarantees set it apart from ordinary task runners:
+
+1. **Crash-exact resume.** A run can crash at any write, rename or fsync, and resuming it always produces a byte-identical artifact tree. Partial output is never accepted.
+2. **Enforced contracts.** Every stage runs in a scoped workspace. Its real reads and writes are recorded and diffed against its declared contract, so undeclared dependencies and write races between parallel stages are caught instead of silently producing wrong results.
 
 ## The problem
 
-Business and engineering processes are usually encoded implicitly inside CI files, Makefiles, scripts and ad hoc tooling. Dependencies are implicit, intermediate results are hard to inspect, a crash halfway through means starting over, and nobody can say exactly which inputs produced which outputs.
+Build pipelines, data jobs and business processes are usually wired together with CI files, Makefiles and scripts. Two classes of bug are common and hard to see:
 
-Expelify makes those boundaries explicit: readable files, declared inputs and outputs per stage, a validated dependency graph, crash-safe execution, approval gates that actually block, and an append-only record linking every artifact to the exact inputs and configuration that produced it.
+- **Crash corruption.** A process dies mid-write, leaves a truncated or half-renamed file, and the next run treats it as valid output. Most runners only claim to survive a clean `kill`, and nobody tests every crash point.
+- **Contract drift.** A step quietly reads a file it never declared, or two parallel steps write the same path. The pipeline works on one machine and fails or gives different results on another.
 
 ## What makes it hard
 
-- **Crash-safe execution:** a run killed at any point (including `kill -9` mid-write) must resume and produce byte-identical artifacts, without rerunning completed stages or accepting partial output.
-- **Correct scheduling:** independent stages run in parallel on a DAG with conditional branches, while honoring dependencies, approval gates and resource limits.
-- **Deterministic provenance:** content-addressed artifacts and an append-only log must let any run be replayed and diffed, and every artifact traced back to its inputs.
-- **Faithful conversion:** importing existing workflow formats (GitHub Actions, Makefiles, DAG-style pipelines) must preserve semantics or explicitly flag what cannot be converted. Nothing may be silently dropped.
+- **Exhaustive crash testing.** The engine runs on a simulated filesystem that can crash after every individual write, rename and fsync. Recovery must be correct at every one of those points, not at a sample of them. That requires a commit protocol (staging directories, content-addressed artifacts, atomic renames, an fsynced journal) whose correctness is checked mechanically.
+- **Precise I/O tracing without false alarms.** Recording what a stage actually touches, distinguishing real undeclared dependencies from harmless accesses (temp files, the stage's own scratch space), and detecting write-write and read-write races between stages that ran concurrently.
+- **Determinism.** Parallel scheduling, recovery and replay must all converge on the same artifact hashes regardless of timing.
 
 ## Current status
 
 **Early foundation (v0.1).** This repository currently provides:
 
 - A Python CLI with `init`, `inspect`, and `validate` commands.
-- A YAML workflow schema with explicit stage instructions, inputs, outputs, dependencies, and approval metadata.
+- A YAML workflow schema with stage instructions, inputs, outputs, dependencies, and approval metadata.
 - Validation of required fields, nonblank contracts, unique stage identifiers, dependency references, and dependency cycles.
-- Safe initialization, a document review example, regression tests, and GitHub Actions CI.
+- Safe initialization, an example workflow, regression tests, and GitHub Actions CI.
 
-Execution, approval gate enforcement, execution records, converters and the web UI are **planned, not implemented**. See the roadmap below.
+The execution engine, crash simulation, contract checker and run records are **planned, not implemented**. See the roadmap below.
 
 ## Architecture
 
-Definition, validation and execution are separate layers. A workflow is inspectable, editable, versionable and validatable before it runs. Everything is local-first and filesystem-based.
-
 | Subsystem | Responsibility |
 | --- | --- |
-| Workflow specification | Portable stage contracts, metadata, dependencies, conditions and output conventions. |
+| Workflow specification | Stage contracts (reads, writes, dependencies), approval points and output conventions. |
 | Parser and validator | Safe parsing, schema and contract checks, dependency graph validation. |
-| Converters | Import supported workflow formats into the specification and flag unsupported constructs. |
-| Execution engine | DAG scheduling, parallel stages, file-based handoffs, resumable state, enforced approval gates. |
-| Executors | Pluggable stage runners: shell commands, Python callables, scripted review steps. |
-| Traceability | Content-addressed artifacts, append-only run log, provenance graph, replay and diff. |
-| Web UI | Local dashboard for DAGs, run timelines, approval queue and artifact diffs. |
-
-The design borrows from filesystem-based methodologies such as Interpretable Context Methodology (ICM) and Model Workspace Protocol (MWP): explicit stage contracts, scoped inputs, file-based handoffs, inspectable intermediate results, and separation of stable reference material from working artifacts.
+| Storage layer | Content-addressed artifact store, staging directories, atomic commit, fsynced run journal. All I/O goes through a filesystem interface so a crash-injecting simulated filesystem can replace the real one. |
+| Execution engine | DAG scheduler with parallel stages, resumable run state and enforced approval gates. |
+| Executors | Local stage runners: shell commands and Python callables, each in a scoped workspace. |
+| Contract checker | Records each stage's actual reads and writes, diffs them against its declared contract, and detects races between concurrent stages. |
+| Run records | Append-only log linking every artifact hash to the inputs and stage that produced it. |
 
 ## Requirements
 
@@ -81,18 +80,18 @@ A workflow is a YAML document containing a schema version, name, and stages. Eac
 
 ```yaml
 schema_version: '0.1'
-name: content-review
-description: Draft and review a document from a business brief.
+name: sales-report
+description: Aggregate made-up sales data and publish a reviewed report.
 stages:
-  - id: draft
-    instruction: Write a first draft based on the supplied brief.
-    inputs: [brief.md]
-    outputs: [draft.md]
-  - id: review
-    instruction: Review the draft for clarity and completeness.
-    inputs: [draft.md]
-    outputs: [review.md]
-    depends_on: [draft]
+  - id: aggregate
+    instruction: Aggregate daily sales rows into monthly totals per region.
+    inputs: [sales.csv]
+    outputs: [monthly_totals.csv]
+  - id: publish
+    instruction: Render the monthly totals into a report for sign-off.
+    inputs: [monthly_totals.csv]
+    outputs: [report.md]
+    depends_on: [aggregate]
     approval_required: true
 ```
 
@@ -106,21 +105,48 @@ Run `python -m pytest -q` after installing the development dependencies. CI runs
 - `src/expelify/io.py`: safe YAML parsing and exclusive file creation.
 - `src/expelify/cli.py`: file-oriented commands and user-facing errors.
 - `tests/`: model, parsing, and CLI regression coverage.
-- `examples/`: a portable document review workflow.
+- `examples/`: a small sales-report workflow on made-up data.
 
-Converters, executors and the execution engine consume the canonical workflow models, keeping parsing and validation independent of how stages are executed.
+The execution engine, executors and contract checker consume the canonical workflow models, keeping parsing and validation independent of how stages are executed.
 
 ## Implementation roadmap
 
-Each milestone ends with a bar that can be checked by tests on a single offline machine.
+Each milestone builds on the previous ones and ends with a bar that automated tests check on a single offline machine. All test data is generated or made up.
+
+### Core engine
 
 | # | Milestone | Scope | Done when |
 | --- | --- | --- | --- |
-| 1 | Specification and validator v1 | Written spec, JSON Schema export, typed artifact contracts, conditional stages, richer error reporting. | 500 generated valid and invalid workflows are classified correctly with precise error locations, and parse/serialize round-trips are byte-stable. |
-| 2 | Execution engine | Parallel DAG scheduler, file-based handoffs, content-addressed artifacts, resumable run state, enforced approval gates, shell and Python executors. | Across 1,000 generated workflows, runs match a reference sequential executor, and `kill -9` at random points always resumes to byte-identical artifacts without rerunning completed stages. |
-| 3 | Traceability and replay | Append-only run log, provenance graph, run replay and run diff. | Every artifact traces to its exact inputs and configuration, and replaying 200 recorded runs reproduces identical artifact hashes. |
-| 4 | Converters | Import GitHub Actions workflows, Makefiles and DAG-style pipeline definitions; report unsupported constructs. | A corpus of openly licensed workflow files converts, validates and executes with zero silently dropped steps, and every unsupported construct is reported. |
-| 5 | Local web UI | DAG view, live run timeline, approval queue, artifact and run diffs. | A Playwright suite drives scripted runs end to end, including approving and rejecting gated stages. |
+| 1 | Spec v1 | Executable stages (`run:` shell or Python), read/write contracts with globs, parameters, JSON Schema export, located error messages, written spec. | 500 generated valid and invalid workflows are classified correctly with exact error locations, and parse/serialize round-trips are byte-stable. |
+| 2 | Filesystem layer and artifact store | Filesystem interface with real and in-memory backends, content-addressed store, staging directories, atomic commit, garbage collection. | 10,000-operation property tests give identical results on both backends, and GC never removes a referenced object. |
+| 3 | Sequential executor and run journal | Shell and Python executors in scoped workspaces, timeouts, exit-code handling, fsynced append-only journal, run state machine, resume after clean stop. | 300 generated workflows produce their expected outputs, replaying the journal rebuilds identical state, and resume never reruns a committed stage. |
+| 4 | Parallel DAG scheduler | Worker pool, resource limits, priorities, failure and cancellation policies. | 1,000 generated workflows give hash-identical artifacts to the sequential executor at parallelism 1 to 8, recorded traces never violate a dependency, and CPU-bound synthetic workflows reach at least 3x speedup on 4 cores. |
+
+### Crash-exact resume
+
+| # | Milestone | Scope | Done when |
+| --- | --- | --- | --- |
+| 5 | Crash-injecting filesystem | Simulated filesystem modeling unsynced data loss, rename atomicity and directory fsync; enumerator of every write, rename and fsync point. | 50 known-unsafe write patterns (missing fsync, missing directory fsync, rename before fsync) are each shown to lose or corrupt data, and 20 safe patterns survive every crash point. |
+| 6 | Exhaustive crash-exact resume | Run the engine on the simulated filesystem, crash at every point, resume, compare. | For 200 generated workflows, every crash point resumes to a byte-identical artifact tree with no partial output committed and no committed stage rerun, and 5 deliberately broken commit protocols are all caught. |
+| 7 | Approval gates and incremental reruns | Journaled approve/reject gates, cache keys from input hashes and stage definitions, rerun only what changed. | In 500 change scenarios exactly the affected downstream stages rerun, and gate decisions survive a crash at every point. |
+
+### Contract checker
+
+| # | Milestone | Scope | Done when |
+| --- | --- | --- | --- |
+| 8 | I/O tracing | Record every file a stage opens, creates, renames or deletes: Python audit hooks plus an `LD_PRELOAD` shim (C, gcc) for shell stages and subprocesses. | Traces of 100 scripted stages, including subprocesses, renames and symlinks, match their ground truth exactly. |
+| 9 | Contract diffing | Compare traces to declared contracts; report undeclared reads and writes and unused declarations; allowlist scratch space. | On 1,000 generated workflows with seeded contract bugs every bug is reported, and 1,000 correct workflows produce zero alarms. |
+| 10 | Race detection | Happens-before relation from the DAG, write-write and read-write overlap detection, schedule fuzzing to reproduce races. | Every seeded race in a generated corpus is detected and reproduced by the fuzzer, with zero false alarms on race-free workflows. |
+| 11 | Provenance and replay | Provenance graph, `expelify why <artifact>`, run replay and run diff. | Every committed artifact traces to its stage and input hashes, and 200 recorded runs replay to identical hashes. |
+
+### Secondary
+
+| # | Milestone | Scope | Done when |
+| --- | --- | --- | --- |
+| 12 | Makefile converter | GNU make subset (explicit and pattern rules, variables, phony targets) compiled into Expelify workflows with contracts from prerequisites; unsupported constructs reported. | 30 made-up Makefile projects build identical outputs under make and Expelify, and the contract checker flags every seeded missing prerequisite. |
+| 13 | GitHub Actions converter | `needs`, `if`, matrix expansion and `run` steps compiled to workflows; `uses:` actions and other unsupported features reported. | 100 generated workflow files expand to the reference job count, run locally with outputs identical to a reference runner, and report every unsupported feature. |
+| 14 | Local web UI | DAG view, live run timeline, approval queue, contract and race violations, provenance browser. | A 50-scenario Playwright suite passes, including approve, reject, crash and resume flows. |
+| 15 | Scale and performance | 10,000-stage workflows, million-object artifact store, scheduler and validator profiling. | A 10,000-stage workflow validates in under 2 seconds, scheduling overhead stays under 5 ms per stage, and peak memory stays under 1 GB. |
 
 ## License
 
